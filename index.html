@@ -129,6 +129,7 @@ tr.click:hover td{background:rgba(255,255,255,.035)}
 .victim{display:grid;justify-items:center;gap:8px;padding:16px 8px;border:1px solid var(--line2);border-radius:4px;background:var(--surface);cursor:pointer;font-weight:700;text-align:center;color:var(--ink)}
 .victim:hover{border-color:#E6E7EA;background:#1A1A1D}
 .victim:active{transform:scale(.97)}
+.victim.sel{border-color:#E6E7EA}
 .swatches,.emojis{display:flex;flex-wrap:wrap;gap:8px}
 .sw{width:2.2rem;height:2.2rem;border-radius:50%;border:2px solid transparent;cursor:pointer;background:var(--c);box-shadow:0 0 0 1px var(--line2)}
 .sw[aria-pressed="true"]{border-color:#fff}
@@ -1135,7 +1136,16 @@ const A={
     try{ for(let i=0;i<ops.length;i+=400){ const b=writeBatch(fsdb); ops.slice(i,i+400).forEach(([c,id,d])=>b.set(doc(fsdb,c,id),d)); await b.commit(); } toast(`Importados ${ops.length} registros`); }catch(e){ onDbErr(e); } },
   saveNight:()=>saveNight('final'),
   saveLive:()=>saveNight('live'),
-  claimSheet:ds=>claimSheet(ds.id),
+  claimSheet:ds=>nightDetail(ds.id),
+  koSheet:ds=>{ S.ko=null; koSheet(ds.night); },
+  koBy:ds=>{ S.ko.by=ds.pid; koSheet(S.ko.night); },
+  koVictim:ds=>{ S.ko.victim=ds.pid; koSheet(S.ko.night); },
+  koBack:()=>{ if(S.ko.victim) S.ko.victim=null; else S.ko.by=null; koSheet(S.ko.night); },
+  koClose:()=>{ const id=S.ko&&S.ko.night; S.ko=null; if(id) nightDetail(id); else closeModal(); },
+  koSave:async ds=>{ const k=S.ko; const n=k&&S.nights.find(x=>x.id===k.night); if(!n||!k.by||!k.victim) return;
+    const v=seated(n).find(r=>r.playerId===k.victim); if(!v||v.out){ S.ko=null; return toast(pname(k.victim)+' ya no está en la mesa.'); }
+    const ok=await patchNight(n, withKO(n,[{by:k.by,victim:k.victim,kind:ds.kind}]), ds.kind==='rebuy'?`Rebuy de ${pname(k.victim)}`:`${pname(k.victim)} queda fuera`);
+    if(ok){ S.ko=null; nightDetail(n.id); } },
   claimKO:ds=>queue(async()=>{ const me=myPlayer(); if(!me) return;
     const doc=S.claims[S.uid]||{items:[]}; const items=[...(doc.items||[]),{id:newId('k'),night:ds.night,victim:ds.victim,at:new Date().toISOString()}].slice(-400);
     if(await saveOwn('claims',{by:me,items})){ toast('Registrado: eliminaste a '+pname(ds.victim)); if(!db) claimSheet(ds.night); } }),
@@ -1187,7 +1197,7 @@ function claimItems(nightId){ const out=[]; for(const [uid,doc] of Object.entrie
     out.push({...it,uid,by,key,choice:['rebuy','out','dispute'].includes(ch)?ch:null}); }); }
   return out.sort((a,b)=>(a.at||'').localeCompare(b.at||'')); }
 function claimStatus(n, key){ if((n.knockouts||[]).some(k=>k.claim===key)) return 'ok'; if((n.rejected||[]).includes(key)) return 'no'; return 'wait'; }
-function pendingClaims(n){ return claimItems(n.id).filter(c=>claimStatus(n,c.key)==='wait'); }
+function pendingClaims(n){ return []; } // las eliminaciones ahora solo las registra el administrador
 function withKO(n, list){
   const res=seated(n).map(r=>({...r})); const knockouts=[...(n.knockouts||[])];
   for(const ko of list){ const v=res.find(r=>r.playerId===ko.victim); if(!v||v.out) continue;
@@ -1321,22 +1331,11 @@ function adminLivePanel(n){
   const opt=(list,ph)=>`<option value="">${ph}</option>`+list.map(id=>`<option value="${esc(id)}">${esc(pname(id))}</option>`).join('');
   const ready=pend.filter(c=>c.by&&(c.choice==='rebuy'||c.choice==='out'));
   return `<div class="admin-live">
-    <h3>Por aprobar${pend.length?` (${pend.length})`:''}</h3>
-    ${pend.length?`<div class="kolist">${pend.map(c=>`<div class="ko"><div><b>${esc(c.by?pname(c.by):'Cuenta sin jugador')}</b> eliminó a <b>${esc(pname(c.victim))}</b>
-        <div class="meta">${hhmm(c.at)} · ${c.choice==='rebuy'?'Eligió <b>rebuy</b>':c.choice==='out'?'<b>Se rindió</b>':c.choice==='dispute'?'<span class="neg">Dice que no fue así</span>':'Esperando su respuesta'}</div></div>
-        <span class="row" style="margin-left:auto">${c.choice==='rebuy'||c.choice==='out'?`<button class="btn sm primary" data-act="approveKO" data-night="${esc(n.id)}" data-key="${esc(c.key)}">Aprobar</button>`:
-          `<button class="btn sm" data-act="approveKO" data-night="${esc(n.id)}" data-key="${esc(c.key)}" data-kind="rebuy">Rebuy</button><button class="btn sm" data-act="approveKO" data-night="${esc(n.id)}" data-key="${esc(c.key)}" data-kind="out">Fuera</button>`}
-        <button class="btn sm danger" data-act="rejectClaim" data-night="${esc(n.id)}" data-key="${esc(c.key)}">Rechazar</button></span></div>`).join('')}</div>
-      ${ready.length>1?`<div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn primary sm" data-act="approveAllKO" data-night="${esc(n.id)}">Aprobar todas (${ready.length})</button></div>`:''}`:'<p class="sub" style="margin:0">Nada pendiente.</p>'}
-    <h3>Registrar eliminación</h3>
-    <div class="row"><select class="in" id="lkBy" style="flex:1;min-width:130px" aria-label="Quién eliminó">${opt(seated(n).map(r=>r.playerId),'Quién eliminó…')}</select>
-      <select class="in" id="lkVictim" style="flex:1;min-width:130px" aria-label="A quién">${opt(alive(n).map(r=>r.playerId),'A quién…')}</select>
-      <button class="btn sm" data-act="adminKO" data-night="${esc(n.id)}" data-kind="rebuy">Rebuy</button><button class="btn sm danger" data-act="adminKO" data-night="${esc(n.id)}" data-kind="out">Fuera</button></div>
     <h3>Agregar a la mesa</h3>
     ${way.length?`<div class="row" style="margin-bottom:8px">${way.map(w=>`<button class="btn sm" data-act="seatPlayer" data-night="${esc(n.id)}" data-pid="${esc(w.pid)}">${esc(pname(w.pid))} llegó</button>`).join('')}</div>`:''}
     <div class="row"><select class="in" id="seatSel" style="flex:1;min-width:150px" aria-label="Jugador que llegó">${opt(free.map(p=>p.id),'Elige quién llegó…')}</select><button class="btn sm" data-act="seatPlayer" data-night="${esc(n.id)}">Sentar</button></div>
     <div class="row" style="margin-top:8px"><input type="text" id="seatNew" placeholder="O escribe un jugador nuevo" style="flex:1;min-width:150px" aria-label="Nombre de jugador nuevo"><button class="btn sm" data-act="seatNew" data-night="${esc(n.id)}">Crear y sentar</button></div>
-    ${(n.knockouts||[]).length?`<h3>Últimas aprobadas</h3><div class="kolist">${(n.knockouts||[]).map((k,i)=>({k,i})).reverse().slice(0,6).map(({k,i})=>`<div class="ko"><span><b>${esc(pname(k.by))}</b> → <b>${esc(pname(k.victim))}</b> · ${k.kind==='rebuy'?'rebuy':k.kind==='out'?'fuera':'eliminación'}</span><button class="btn sm ghost" style="margin-left:auto" data-act="undoKO" data-night="${esc(n.id)}" data-i="${i}">Deshacer</button></div>`).join('')}</div>`:''}
+    ${(n.knockouts||[]).length?`<h3>Últimas registradas</h3><div class="kolist">${(n.knockouts||[]).map((k,i)=>({k,i})).reverse().slice(0,6).map(({k,i})=>`<div class="ko"><span><b>${esc(pname(k.by))}</b> → <b>${esc(pname(k.victim))}</b> · ${k.kind==='rebuy'?'rebuy':k.kind==='out'?'fuera':'eliminación'}</span><button class="btn sm ghost" style="margin-left:auto" data-act="undoKO" data-night="${esc(n.id)}" data-i="${i}">Deshacer</button></div>`).join('')}</div>`:''}
   </div>`;
 }
 function moneyBox(n){
@@ -1357,7 +1356,7 @@ function liveView(n){
   const feed=feedOf(n);
   openModal(`<div class="dlg-head"><div><p class="kicker"><span class="dot"></span>En vivo${n.place?' · '+esc(n.place):''}</p><h2>${esc(nightTitle(n))}</h2></div><button class="x" data-act="close" aria-label="Cerrar">×</button></div>
     ${myP.map(p=>`<button class="btn-xl alert" style="margin-bottom:10px" data-act="${p.type==='ko'?'openVictim':'openDealVote'}" data-night="${esc(n.id)}" data-key="${esc(p.type==='ko'?p.c.key:p.d.key)}">${p.type==='ko'?`${esc(pname(p.c.by))} te eliminó · responder`:'Tienes un trato por votar'}</button>`).join('')}
-    ${meSeat&&!meSeat.out?`<button class="btn-xl primary" style="margin-bottom:12px" data-act="claimSheet" data-id="${esc(n.id)}">Eliminé a alguien</button>`:''}
+    ${S.role==='admin'&&al.length>1?`<button class="btn-xl primary" style="margin-bottom:12px" data-act="koSheet" data-night="${esc(n.id)}">Registrar eliminación</button>`:''}
     <div class="stats"><div class="stat"><b>${al.length}<small> / ${seated(n).length}</small></b><span>En pie</span></div><div class="stat"><b>${money(c.total,false)}</b><span>Bote (MXN)</span></div>
       <div class="stat"><b>${seated(n).reduce((a,r)=>a+num(r.rebuys),0)}</b><span>Rebuys</span></div><div class="stat"><b>${(n.knockouts||[]).length}</b><span>Eliminaciones</span></div></div>
     ${moneyBox(n)}
@@ -1387,11 +1386,23 @@ const rsvpButtons=(n,mine)=>`<div class="rsvp">${[['voy','Voy'],['tarde','Llego 
 
 /* --- banners arriba de la página --- */
 function livePrimary(n){
-  const me=myPlayer(); const seat=seated(n).find(r=>r.playerId===me); const myP=myPrompts().filter(p=>p.n.id===n.id); const pend=pendingClaims(n).length;
-  if(myP.length) return `<button class="btn-xl alert" data-act="${myP[0].type==='ko'?'openVictim':'openDealVote'}" data-night="${esc(n.id)}" data-key="${esc(myP[0].type==='ko'?myP[0].c.key:myP[0].d.key)}">${myP[0].type==='ko'?'Te eliminaron · responder':'Votar el trato'}</button>`;
-  if(seat&&!seat.out) return `<button class="btn-xl primary" data-act="claimSheet" data-id="${esc(n.id)}">Eliminé a alguien</button>`;
-  if(S.role==='admin'&&pend) return `<button class="btn-xl primary" data-act="viewNight" data-id="${esc(n.id)}">Aprobar ${pend} ${pend===1?'eliminación':'eliminaciones'}</button>`;
+  const myP=myPrompts().filter(p=>p.n.id===n.id&&p.type==='deal');
+  if(myP.length) return `<button class="btn-xl alert" data-act="openDealVote" data-night="${esc(n.id)}" data-key="${esc(myP[0].d.key)}">Votar el trato</button>`;
+  if(S.role==='admin'&&alive(n).length>1) return `<button class="btn-xl primary" data-act="koSheet" data-night="${esc(n.id)}">Registrar eliminación</button>`;
   return '';
+}
+function koSheet(nightId){
+  const n=S.nights.find(x=>x.id===nightId); if(!n||n.status!=='live'||S.role!=='admin'){ S.ko=null; return closeModal(); }
+  S.modalView=null; const k=S.ko&&S.ko.night===nightId?S.ko:(S.ko={night:nightId,by:null,victim:null});
+  const tile=(pid,act,sel)=>`<button class="victim ${sel?'sel':''}" data-act="${act}" data-pid="${esc(pid)}">${avatar(pid,'md')}<span>${esc(pname(pid))}</span></button>`;
+  let body;
+  if(!k.by) body=`<p class="kicker">Paso 1 de 3</p><h2>¿Quién eliminó?</h2><div class="victims big" style="margin-top:12px">${alive(n).map(r=>tile(r.playerId,'koBy')).join('')}</div>`;
+  else if(!k.victim) body=`<p class="kicker">Paso 2 de 3 · ${esc(pname(k.by))} eliminó a…</p><h2>¿A quién?</h2><div class="victims big" style="margin-top:12px">${alive(n).filter(r=>r.playerId!==k.by).map(r=>tile(r.playerId,'koVictim')).join('')}</div>
+    <p style="margin-top:12px"><button class="btn" data-act="koBack">← Cambiar quién eliminó</button></p>`;
+  else body=`<p class="kicker">Paso 3 de 3</p><div class="ko-hero">${avatar(k.victim,'xl')}<h2><span style="font-weight:400">${esc(pname(k.by))} eliminó a</span><br>${esc(pname(k.victim))}</h2></div>
+    <div class="bigchoice"><button class="choice-rebuy" data-act="koSave" data-kind="rebuy">Rebuy<small>${money(n.rebuy)}</small></button><button class="choice-out" data-act="koSave" data-kind="out">Fuera<small>Queda eliminado</small></button></div>
+    <p style="text-align:center"><button class="btn" data-act="koBack">← Cambiar a quién</button></p>`;
+  openModal(`<div class="dlg-head"><div><p class="kicker"><span class="dot"></span>${esc(nightTitle(n))}</p></div><button class="x" data-act="koClose" aria-label="Cerrar">×</button></div>${body}`);
 }
 function updateLivebar(){
   const bar=$('#livebar'); if(!bar) return;
@@ -1408,7 +1419,7 @@ function liveBanner(){
   S.nights.filter(n=>n.status==='live').forEach(n=>{
     const seat=seated(n).find(r=>r.playerId===me); const pend=pendingClaims(n).length; const al=alive(n).length; const c=nightCalc(n);
     const primary=livePrimary(n);
-    const second=`<button class="btn-xl ${primary?'':'primary'}" data-act="viewNight" data-id="${esc(n.id)}">${S.role==='admin'?(pend?`Administrar la mesa · ${pend} por aprobar`:'Administrar la mesa'):'Ver la mesa en vivo'}</button>`;
+    const second=`<button class="btn-xl ${primary?'':'primary'}" data-act="viewNight" data-id="${esc(n.id)}">${S.role==='admin'?'Administrar la mesa':'Ver la mesa en vivo'}</button>`;
     const notSeated = me && !seat && S.role!=='viewer';
     html+=`<section class="hero-live" aria-label="Jornada en vivo"><p class="kicker"><span class="dot"></span>En vivo ahora${n.place?' · '+esc(n.place):''}</p><h2>${esc(nightTitle(n))}</h2>
       <div class="nums"><span><b>${al}</b>en pie de ${seated(n).length}</span><span><b>${money(c.total,false)}</b>de bote</span>${n.deal?'<span><b>Trato</b>cerrado</span>':''}</div>
