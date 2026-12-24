@@ -607,13 +607,13 @@ function render(){
 const IN_APP = /FBAN|FBAV|FB_IAB|Instagram|WhatsApp|Line\/|Snapchat|musical_ly|TikTok|; wv\)|GSA\//i.test(navigator.userAgent||'');
 function viewPending(){
   const r=S.myRequest; const editing=!r||!r.name||S.editReq;
-  if(editing) return `<div class="panel auth"><img class="auth-logo" src="${LOGO_SRC}" alt="OG Poker League"><h2>¿Cómo te llamamos?</h2>
-    <p class="sub">Escribe tu nombre o apodo de la liga. Así aparecerás en la tabla y en las jornadas.</p>
-    <label class="f">Nombre o apodo<input type="text" id="reqName" maxlength="30" value="${esc((r&&r.name)||S.displayName||'')}" autocomplete="nickname"></label>
+  if(editing) return `<div class="panel auth"><img class="auth-logo" src="${LOGO_SRC}" alt="OG Poker League"><h2>Regístrate en la liga</h2>
+    <p class="sub">Escribe tu <b>nombre completo real</b> (nombre y apellido), para que el administrador sepa quién eres. Tu apodo lo eliges después en "Mi perfil".</p>
+    <label class="f">Nombre completo<input type="text" id="reqName" maxlength="40" value="${esc((r&&r.name)||S.displayName||'')}" autocomplete="name" placeholder="Ej. Juan Pérez López"></label>
     <button class="btn-xl primary" style="margin-top:14px" data-act="sendRequest">Enviar solicitud</button>
     <p class="sub" style="font-size:.82rem;margin-top:12px">Entraste como ${esc(S.email)}.</p></div>`;
   return `<div class="panel auth"><img class="auth-logo" src="${LOGO_SRC}" alt="OG Poker League"><h2>Solicitud enviada</h2>
-    <p class="sub">Listo, <b>${esc(r.name)}</b>. El administrador tiene que aprobarte; esta pantalla se actualiza sola cuando lo haga.</p>
+    <p class="sub">Listo, <b>${esc(r.name)}</b>. El administrador tiene que aprobarte; esta pantalla se actualiza sola cuando lo haga. Ya dentro, ponte tu apodo en "Mi perfil".</p>
     <button class="btn" data-act="editRequest">Cambiar mi nombre</button></div>`;
 }
 function viewLogin(){
@@ -1194,7 +1194,7 @@ const A={
     try{ await sendPasswordResetEmail(auth,em); toast('Te enviamos un correo para cambiar tu contraseña.'); }catch(e){ S.authErr=authMsg(e); render(); } },
   logout:async()=>{ await signOut(auth); },
   approve:async ds=>{ const r=S.requests[ds.uid]; if(!r) return; const sel=$('#rq_'+CSS.escape(ds.uid)); const existing=sel?sel.value:'';
-    const name=String(r.name||r.email||'Jugador').trim().slice(0,30);
+    const name=String(r.name||r.email||'Jugador').trim().slice(0,40);
     try{ const b=writeBatch(fsdb); let pid=existing;
       if(!pid){ pid=newId('p'); b.set(doc(fsdb,'players',pid),{name,active:true,createdAt:nowISO()}); }
       else { const p=S.players.find(x=>x.id===pid); if(p&&p.active===false){ const {id,...rest}=p; b.set(doc(fsdb,'players',pid),{...rest,active:true}); } }
@@ -1205,7 +1205,8 @@ const A={
     try{ const b=writeBatch(fsdb); if(!pid){ pid=newId('p'); b.set(doc(fsdb,'players',pid),{name,active:true,createdAt:nowISO()}); }
       else { const p=S.players.find(x=>x.id===pid); if(p&&p.active===false){ const {id,...rest}=p; b.set(doc(fsdb,'players',pid),{...rest,active:true}); } }
       const cur=S.profiles[ds.uid]||{}; b.set(doc(fsdb,'profiles',ds.uid),{...cur,playerId:pid,linkedAt:cur.linkedAt||nowISO()}); await b.commit(); toast('Jugador vinculado'); }catch(e){ onDbErr(e); } },
-  sendRequest:async()=>{ const name=$('#reqName').value.trim().slice(0,30); if(!name){ $('#reqName').focus(); return toast('Escribe tu nombre o apodo.'); }
+  sendRequest:async()=>{ const name=$('#reqName').value.trim().replace(/\s+/g,' ').slice(0,40); if(!name){ $('#reqName').focus(); return toast('Escribe tu nombre completo.'); }
+    if(name.split(' ').length<2){ $('#reqName').focus(); return toast('Escribe tu nombre y al menos un apellido.'); }
     try{ await setDoc(doc(fsdb,'requests',S.uid),{email:S.email,name,at:nowISO()}); S.editReq=false; S.myRequest={email:S.email,name}; render(); toast('Solicitud enviada'); }catch(e){ toast('No se pudo enviar. Intenta de nuevo.'); } },
   editRequest:()=>{ S.editReq=true; render(); setTimeout(()=>{ const i=$('#reqName'); if(i) i.focus(); },0); },
   denyReq:async ds=>{ if(!confirm('¿Rechazar esta solicitud?')) return; try{ await deleteDoc(doc(fsdb,'requests',ds.uid)); }catch(e){ onDbErr(e); } },
